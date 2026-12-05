@@ -47,9 +47,8 @@ def naked(cand, stack):
     for c in stack:
         b = cand[c]
         for p in PEERS[c]:
-            v = cand[p]
-            if v & b:
-                v ^= b
+            if cand[p] & b:
+                v = cand[p] ^ b
                 if not v:
                     return -1
                 cand[p] = v
