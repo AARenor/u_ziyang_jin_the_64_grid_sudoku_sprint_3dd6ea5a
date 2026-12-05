@@ -1,43 +1,37 @@
 import os, gc
-from array import array
 
 gc.disable()
 fr = int.from_bytes
-
-# Constants for the big-integer hidden-single scan: a grid is 81 groups of 16 bits,
-# group c holds the 9-bit candidate mask of cell c.
-KR = fr(b'\1\0' * 9, 'little')
-KC = fr((b'\1' + b'\0' * 17) * 9, 'little')
+tr = bytes.maketrans
+D = b'0123456789'
+# A grid is 81 groups of 16 bits: group c holds the 9-bit candidate mask of cell c.
+L1 = ((1 << 1296) - 1) // 65535
+KR = ((1 << 144) - 1) // 65535
+KC = ((1 << 1296) - 1) // ((1 << 144) - 1)
 KB = (1 + (1 << 16) + (1 << 32)) * (1 + (1 << 144) + (1 << 288))
-HB = fr(b'\0\x80' * 81, 'little')
-M7 = fr(b'\xff\x7f' * 81, 'little')
-L1 = fr(b'\1\0' * 81, 'little')
-z18 = b'\0' * 18
-MH0 = fr((b'\xff\x01' + b'\0\0' * 8) * 9, 'little')
-MV0 = fr(b'\xff\x01' * 9 + b'\0\0' * 72, 'little')
-MO = fr((b'\xff\x01\0\0\0\0' * 3 + z18 * 2) * 3, 'little')
+HB = L1 << 15
+M7 = L1 * 32767
+MH0 = KC * 511
+MV0 = KR * 511
+MO = (1 + (1 << 48) + (1 << 96)) * (1 + (1 << 432) + (1 << 864)) * 511
+T2 = [v.to_bytes(2, 'little') for v in range(512)]
+T2G = T2.__getitem__
+# Byte tables: grid text -> a given digit's bit in the low and high byte of a group.
+TGL = tr(D, b'\0\1\2\4\x08\x10\x20\x40\x80\0')
+TGH = tr(D, b'\0' * 9 + b'\1')
+OUT = {1 << k: 49 + k for k in range(9)}
 
 # Cells are 0..80 row-major; a cell's candidates are a 9-bit mask (bit d = digit d+1).
-ROW = [c // 9 for c in range(81)]
-COL = [c % 9 for c in range(81)]
-BOX = [c // 27 * 3 + c % 9 // 3 for c in range(81)]
-ROWS = [tuple(range(r * 9, r * 9 + 9)) for r in range(9)]
-COLS = [tuple(range(k, 81, 9)) for k in range(9)]
-BOXES = [tuple(r * 9 + k for r in range(b // 3 * 3, b // 3 * 3 + 3)
-               for k in range(b % 3 * 3, b % 3 * 3 + 3)) for b in range(9)]
-PEERS = [tuple([x for x in ROWS[ROW[c]] if x != c]
-               + [x for x in COLS[COL[c]] if x != c]
-               + [x for x in BOXES[BOX[c]] if ROW[x] != ROW[c] and COL[x] != COL[c]])
-         for c in range(81)]
+RS = [set(range(r * 9, r * 9 + 9)) for r in range(9)]
+CS = [set(range(k, 81, 9)) for k in range(9)]
+BS = [{b // 3 * 27 + b % 3 * 3 + i * 9 + j for i in range(3) for j in range(3)} for b in range(9)]
+PEERS = [tuple((RS[c // 9] | CS[c % 9] | BS[c // 27 * 3 + c % 9 // 3]) - {c}) for c in range(81)]
 POP = [0]
 for _d in range(9):
     POP += [x + 1 for x in POP]
-CH = {1 << i: str(i + 1) for i in range(9)}
-CHG = CH.__getitem__
-BIT = {str(i + 1): 1 << i for i in range(9)}
 # Scan cells from the end and try big digits first: this order needs far fewer
 # search nodes than the forward one on the practice grids.
-ORDER = list(range(80, -1, -1))
+ORDER = range(80, -1, -1)
 
 
 def naked(cand, stack):
@@ -61,7 +55,7 @@ def hidden(cand, stack):
     # Hidden singles for all 27 units at once on one big integer. For every
     # row, column and box, o holds the digits seen in at least one cell and t
     # the digits seen in at least two; o without t is a digit with one place.
-    C = fr(array('H', cand), 'little')
+    C = fr(b''.join(map(T2G, cand)), 'little')
     s1 = C >> 16
     ab = C | s1
     s2 = C >> 32
@@ -147,36 +141,51 @@ def search(cand, left):
     return None
 
 
-def solve(line):
-    R = [0] * 9
-    C = [0] * 9
-    B = [0] * 9
-    left = 81
-    for i, ch in enumerate(line):
-        if ch != "0":
-            b = BIT[ch]
-            R[ROW[i]] |= b
-            C[COL[i]] |= b
-            B[BOX[i]] |= b
-            left -= 1
-    cand = []
-    stack = []
-    for i, ch in enumerate(line):
-        if ch == "0":
-            v = 511 & ~(R[ROW[i]] | C[COL[i]] | B[BOX[i]])
-            if not v & (v - 1):
-                stack.append(i)
-            cand.append(v)
-        else:
-            cand.append(BIT[ch])
-    return search(cand, full(cand, stack, left))
-
-
 def main():
     name = os.listdir("/input")[0]
-    data = open("/input/" + name).read().split()
-    out = ["".join(map(CHG, solve(line))) for line in data[1:1 + int(data[0])]]
-    open("/output/" + name[:-3] + ".out", "w").write("\n".join(out) + "\n")
+    data = open("/input/" + name, "rb").read().split()
+    n = int(data[0])
+    grids = data[1:1 + n]
+    W = b"".join(grids)
+    nb = 162 * n
+    # Start state of all grids at once, on one integer. G holds the given digits,
+    # GE the givens and, in empty cells, every digit. A unit holds each given
+    # digit once, so sums stand in for ORs: sum a row, a column, a box, spread
+    # the unit sums back over their cells and strike them from GE.
+    ba = bytearray(nb)
+    ba[::2] = W.translate(TGL)
+    ba[1::2] = W.translate(TGH)
+    G = fr(ba, 'little')
+    Rn = ((1 << (1296 * n)) - 1) // ((1 << 1296) - 1)
+    L1n = L1 * Rn
+    HBn = L1n << 15
+    e = (G + L1n * 32767) & HBn
+    E = (HBn ^ e) >> 15
+    R = (((G * KR) & ((KC * 511 << 128) * Rn)) >> 128) * KR
+    X = G + (G << 144) + (G << 288)
+    X += (X << 432) + (X << 864)
+    X = (X & (KR * 511 << 1152) * Rn) >> 1152
+    X += (X << 144) + (X << 288)
+    X += (X << 432) + (X << 864)
+    P = G + (G << 16) + (G << 32)
+    P = P + (P << 144) + (P << 288)
+    C = (G | E * 511) & ~((R | X | (((P & ((MO << 320) * Rn)) >> 320) * KB)) ^ G)
+    e = ((C & ((C | HBn) - L1n)) + L1n * 32767) & HBn
+    cb = C.to_bytes(nb, 'little')
+    sb = (E & ~(e >> 15)).to_bytes(nb, 'little')
+    mv = memoryview(cb)
+    out = []
+    for q in range(n):
+        cand = list(mv[162 * q:162 * q + 162].cast('H'))
+        s81 = sb[162 * q:162 * q + 162:2]
+        stack = []
+        i = s81.find(1)
+        while i >= 0:
+            stack.append(i)
+            i = s81.find(1, i + 1)
+        out.append(bytes(map(OUT.__getitem__, search(cand, full(cand, stack, grids[q].count(48))))))
+    out.append(b"")
+    open("/output/" + name[:-3] + ".out", "wb").write(b"\n".join(out))
 
 
 main()
