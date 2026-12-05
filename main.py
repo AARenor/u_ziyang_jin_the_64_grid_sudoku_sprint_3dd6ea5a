@@ -1,7 +1,21 @@
 import os, gc
-from _operator import itemgetter
+from array import array
 
 gc.disable()
+fr = int.from_bytes
+
+# Constants for the big-integer hidden-single scan: a grid is 81 groups of 16 bits,
+# group c holds the 9-bit candidate mask of cell c.
+KR = fr(b'\1\0' * 9, 'little')
+KC = fr((b'\1' + b'\0' * 17) * 9, 'little')
+KB = (1 + (1 << 16) + (1 << 32)) * (1 + (1 << 144) + (1 << 288))
+HB = fr(b'\0\x80' * 81, 'little')
+M7 = fr(b'\xff\x7f' * 81, 'little')
+L1 = fr(b'\1\0' * 81, 'little')
+z18 = b'\0' * 18
+MH0 = fr((b'\xff\x01' + b'\0\0' * 8) * 9, 'little')
+MV0 = fr(b'\xff\x01' * 9 + b'\0\0' * 72, 'little')
+MO = fr((b'\xff\x01\0\0\0\0' * 3 + z18 * 2) * 3, 'little')
 
 # Cells are 0..80 row-major; a cell's candidates are a 9-bit mask (bit d = digit d+1).
 ROW = [c // 9 for c in range(81)]
@@ -11,25 +25,13 @@ ROWS = [tuple(range(r * 9, r * 9 + 9)) for r in range(9)]
 COLS = [tuple(range(k, 81, 9)) for k in range(9)]
 BOXES = [tuple(r * 9 + k for r in range(b // 3 * 3, b // 3 * 3 + 3)
                for k in range(b % 3 * 3, b % 3 * 3 + 3)) for b in range(9)]
-GET = [(itemgetter(*u), u) for u in ROWS + COLS + BOXES]
 PEERS = [tuple([x for x in ROWS[ROW[c]] if x != c]
                + [x for x in COLS[COL[c]] if x != c]
                + [x for x in BOXES[BOX[c]] if ROW[x] != ROW[c] and COL[x] != COL[c]])
          for c in range(81)]
-
-# POP[m]: bits of m.  EX[m]: one nibble per digit, +1 for each digit of a mask with
-# several bits, +3 for the digit of a solved cell (single bit).
 POP = [0]
-EX = [0]
 for _d in range(9):
     POP += [x + 1 for x in POP]
-    EX += [x + (1 << 4 * _d) for x in EX]
-for _d in range(9):
-    EX[1 << _d] = 3 << 4 * _d
-EXG = EX.__getitem__
-N1 = 0x111111111
-HI = 0x888888888
-L7 = 0x777777777
 CH = {1 << i: str(i + 1) for i in range(9)}
 CHG = CH.__getitem__
 BIT = {str(i + 1): 1 << i for i in range(9)}
@@ -57,22 +59,51 @@ def naked(cand, stack):
 
 
 def hidden(cand, stack):
-    # Hidden singles, one pass over the 27 units. A digit with nibble count 1 has
-    # exactly one unsolved cell in the unit and is not solved there yet.
-    for ig, u in GET:
-        z = sum(map(EXG, ig(cand))) ^ N1
-        if (z - N1) & ~z & HI:
-            m = HI ^ ((((z & L7) + L7) | z) & HI)
-            while m:
-                low = m & -m
-                m ^= low
-                b = 1 << (low.bit_length() >> 2) - 1
-                for c in u:
-                    if cand[c] & b:
-                        if cand[c] != b:
-                            cand[c] = b
-                            stack.append(c)
-                        break
+    # Hidden singles for all 27 units at once on one big integer. For every
+    # row, column and box, o holds the digits seen in at least one cell and t
+    # the digits seen in at least two; o without t is a digit with one place.
+    C = fr(array('H', cand), 'little')
+    s1 = C >> 16
+    ab = C | s1
+    s2 = C >> 32
+    o = ab | s2
+    t = (C & s1) | (s2 & ab)
+    o1 = o >> 48
+    o2 = o >> 96
+    oab = o | o1
+    O = oab | o2
+    T = t | (t >> 48) | (t >> 96) | (o & o1) | (o2 & oab)
+    X = ((O ^ (O & T)) & MH0) * KR
+    o1 = o >> 144
+    o2 = o >> 288
+    oab = o | o1
+    O = oab | o2
+    T = t | (t >> 144) | (t >> 288) | (o & o1) | (o2 & oab)
+    X |= ((O ^ (O & T)) & MO) * KB
+    s1 = C >> 144
+    ab = C | s1
+    s2 = C >> 288
+    o = ab | s2
+    t = (C & s1) | (s2 & ab)
+    o1 = o >> 432
+    o2 = o >> 864
+    oab = o | o1
+    O = oab | o2
+    T = t | (t >> 432) | (t >> 864) | (o & o1) | (o2 & oab)
+    X |= ((O ^ (O & T)) & MV0) * KC
+    e = (((C & ((C | HB) - L1)) + M7) & HB)
+    X &= C & (e - (e >> 15))
+    while X:
+        low = X & -X
+        X ^= low
+        k = low.bit_length() - 1
+        c = k >> 4
+        v = cand[c]
+        if not v & (v - 1):
+            return 1
+        cand[c] = 1 << (k & 15)
+        stack.append(c)
+    return 0
 
 
 def full(cand, stack, left):
@@ -85,7 +116,8 @@ def full(cand, stack, left):
         if not left:
             return 0
         stack = []
-        hidden(cand, stack)
+        if hidden(cand, stack):
+            return -1
         if not stack:
             return left
 
