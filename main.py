@@ -1,9 +1,9 @@
 import os, gc
-from operator import itemgetter
+from _operator import itemgetter
 
 gc.disable()
 
-# Cells are 0..80 row-major; a cell's candidates are a 9-bit mask.
+# Cells are 0..80 row-major; a cell's candidates are a 9-bit mask (bit d = digit d+1).
 ROW = [c // 9 for c in range(81)]
 COL = [c % 9 for c in range(81)]
 BOX = [c // 27 * 3 + c % 9 // 3 for c in range(81)]
@@ -11,24 +11,38 @@ ROWS = [tuple(range(r * 9, r * 9 + 9)) for r in range(9)]
 COLS = [tuple(range(k, 81, 9)) for k in range(9)]
 BOXES = [tuple(r * 9 + k for r in range(b // 3 * 3, b // 3 * 3 + 3)
                for k in range(b % 3 * 3, b % 3 * 3 + 3)) for b in range(9)]
-UNITS = ROWS + COLS + BOXES
-GET = [(itemgetter(*u), u) for u in UNITS]
+GET = [(itemgetter(*u), u) for u in ROWS + COLS + BOXES]
 PEERS = [tuple([x for x in ROWS[ROW[c]] if x != c]
                + [x for x in COLS[COL[c]] if x != c]
                + [x for x in BOXES[BOX[c]] if ROW[x] != ROW[c] and COL[x] != COL[c]])
          for c in range(81)]
-POP = [bin(i).count("1") for i in range(512)]
+
+# POP[m]: bits of m.  EX[m]: one nibble per digit, +1 for each digit of a mask with
+# several bits, +3 for the digit of a solved cell (single bit).
+POP = [0]
+EX = [0]
+for _d in range(9):
+    POP += [x + 1 for x in POP]
+    EX += [x + (1 << 4 * _d) for x in EX]
+for _d in range(9):
+    EX[1 << _d] = 3 << 4 * _d
+EXG = EX.__getitem__
+N1 = 0x111111111
+HI = 0x888888888
+L7 = 0x777777777
 CH = {1 << i: str(i + 1) for i in range(9)}
+CHG = CH.__getitem__
 BIT = {str(i + 1): 1 << i for i in range(9)}
+# Scan cells from the end and try big digits first: the practice grids are
+# hard for the opposite order, so this order needs far fewer nodes.
 ORDER = list(range(80, -1, -1))
 
 
 def naked(cand, stack):
-    # naked singles: returns the number of cells settled, -1 on contradiction
-    n = 0
-    while stack:
-        c = stack.pop()
-        n += 1
+    # Naked singles: every cell in stack is solved, strike its digit from its peers.
+    # Cells that become solved are appended (the loop sees them).
+    # Returns the number of cells processed, -1 on contradiction.
+    for c in stack:
         b = cand[c]
         for p in PEERS[c]:
             v = cand[p]
@@ -39,45 +53,46 @@ def naked(cand, stack):
                 cand[p] = v
                 if not v & (v - 1):
                     stack.append(p)
-    return n
+    return len(stack)
 
 
 def hidden(cand, stack):
-    # hidden singles, one pass over the 27 units; False on contradiction
+    # Hidden singles, one pass over the 27 units. A digit with nibble count 1 has
+    # exactly one unsolved cell in the unit and is not solved there yet.
     for ig, u in GET:
-        a, b, c, d, e, f, g, h, i = ig(cand)
-        o = a | b
-        t = a & b
-        t |= o & c
-        o |= c
-        t |= o & d
-        o |= d
-        t |= o & e
-        o |= e
-        t |= o & f
-        o |= f
-        t |= o & g
-        o |= g
-        t |= o & h
-        o |= h
-        t |= o & i
-        o |= i
-        if o != 511:
-            return False
-        h = o ^ t
-        while h:
-            b = h & -h
-            h ^= b
-            for c in u:
-                if cand[c] & b:
-                    if cand[c] != b:
-                        cand[c] = b
-                        stack.append(c)
-                    break
-    return True
+        z = sum(map(EXG, ig(cand))) ^ N1
+        if (z - N1) & ~z & HI:
+            m = HI ^ ((((z & L7) + L7) | z) & HI)
+            while m:
+                low = m & -m
+                m ^= low
+                b = 1 << (low.bit_length() >> 2) - 1
+                for c in u:
+                    if cand[c] & b:
+                        if cand[c] != b:
+                            cand[c] = b
+                            stack.append(c)
+                        break
 
 
-def search(cand):
+def full(cand, stack, left):
+    # Singles to a fixpoint. Returns the number of unsolved cells left, -1 on contradiction.
+    while True:
+        n = naked(cand, stack)
+        if n < 0:
+            return -1
+        left -= n
+        if not left:
+            return 0
+        stack = []
+        hidden(cand, stack)
+        if not stack:
+            return left
+
+
+def search(cand, left):
+    if not left:
+        return cand
     best = 10
     bc = -1
     for c in ORDER:
@@ -87,16 +102,15 @@ def search(cand):
             bc = c
             if n == 2:
                 break
-    if bc < 0:
-        return cand
     v = cand[bc]
     while v:
-        b = v & -v
+        b = 1 << v.bit_length() - 1
         v ^= b
         nc = cand[:]
         nc[bc] = b
-        if naked(nc, [bc]) >= 0:
-            r = search(nc)
+        r = full(nc, [bc], left)
+        if r >= 0:
+            r = search(nc, r)
             if r:
                 return r
     return None
@@ -106,14 +120,14 @@ def solve(line):
     R = [0] * 9
     C = [0] * 9
     B = [0] * 9
-    done = 0
+    left = 81
     for i, ch in enumerate(line):
         if ch != "0":
             b = BIT[ch]
             R[ROW[i]] |= b
             C[COL[i]] |= b
             B[BOX[i]] |= b
-            done += 1
+            left -= 1
     cand = []
     stack = []
     for i, ch in enumerate(line):
@@ -124,19 +138,7 @@ def solve(line):
             cand.append(v)
         else:
             cand.append(BIT[ch])
-    done_target = 81 - done
-    while True:
-        n = naked(cand, stack)
-        if n < 0:
-            return None
-        done_target -= n
-        if done_target == 0:
-            return cand
-        if not hidden(cand, stack):
-            return None
-        if not stack:
-            break
-    return search(cand)
+    return search(cand, full(cand, stack, left))
 
 
 def main():
@@ -145,8 +147,7 @@ def main():
         data = f.read().split()
     out = []
     for line in data[1:1 + int(data[0])]:
-        r = solve(line)
-        out.append("".join([CH[v] for v in r]))
+        out.append("".join(map(CHG, solve(line))))
     with open("/output/" + name[:-3] + ".out", "w") as f:
         f.write("\n".join(out) + "\n")
 
