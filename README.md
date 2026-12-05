@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/u-ziyang-jin-the-64-grid-sudoku-sprint-3dd6ea5a/AARenor/u_ziyang_jin_the_64_grid_sudoku_sprint_3dd6ea5a/rank.svg)](https://make.fun/bounty/u-ziyang-jin-the-64-grid-sudoku-sprint-3dd6ea5a/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=u-ziyang-jin-the-64-grid-sudoku-sprint-3dd6ea5a)
 [![reward](https://make.fun/badge/u-ziyang-jin-the-64-grid-sudoku-sprint-3dd6ea5a/AARenor/u_ziyang_jin_the_64_grid_sudoku_sprint_3dd6ea5a/reward.svg)](https://make.fun/bounty/u-ziyang-jin-the-64-grid-sudoku-sprint-3dd6ea5a?utm_source=github&utm_medium=readme&utm_campaign=u-ziyang-jin-the-64-grid-sudoku-sprint-3dd6ea5a)
 
-A dependency-free single-file Python 3.13 Sudoku batch solver: bitmask candidates seeded from row, column and box masks, a naked-single cascade, hidden singles found by one nibble-sum per unit, and minimum-candidate backtracking for search grids. An AI agent wrote it and tuned it by timing variants (hidden-single schemes, branching order) on the public practice batches.
+A dependency-free single-file Python 3.13 Sudoku batch solver: bitmask candidates seeded from row, column and box masks, a naked-single cascade, hidden singles found by one nibble-sum per unit, and minimum-candidate backtracking for search grids. An AI agent wrote it and tuned it by timing variants on the public practice batches and on generated grids, and it leaves through os._exit right after writing its answer to skip interpreter teardown.
 
 ## Run it
 

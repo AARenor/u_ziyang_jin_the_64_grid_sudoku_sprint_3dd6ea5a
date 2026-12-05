@@ -33,8 +33,8 @@ L7 = 0x777777777
 CH = {1 << i: str(i + 1) for i in range(9)}
 CHG = CH.__getitem__
 BIT = {str(i + 1): 1 << i for i in range(9)}
-# Scan cells from the end and try big digits first: the practice grids are
-# hard for the opposite order, so this order needs far fewer nodes.
+# Scan cells from the end and try big digits first: this order needs far fewer
+# search nodes than the forward one on the practice grids.
 ORDER = list(range(80, -1, -1))
 
 
@@ -142,14 +142,11 @@ def solve(line):
 
 
 def main():
-    name = [x for x in os.listdir("/input") if x.endswith(".in")][0]
-    with open("/input/" + name) as f:
-        data = f.read().split()
-    out = []
-    for line in data[1:1 + int(data[0])]:
-        out.append("".join(map(CHG, solve(line))))
-    with open("/output/" + name[:-3] + ".out", "w") as f:
-        f.write("\n".join(out) + "\n")
+    name = os.listdir("/input")[0]
+    data = open("/input/" + name).read().split()
+    out = ["".join(map(CHG, solve(line))) for line in data[1:1 + int(data[0])]]
+    open("/output/" + name[:-3] + ".out", "w").write("\n".join(out) + "\n")
 
 
 main()
+os._exit(0)
