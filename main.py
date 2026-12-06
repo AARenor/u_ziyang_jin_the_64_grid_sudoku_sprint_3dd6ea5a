@@ -75,7 +75,7 @@ def hs(C, MH, MN, MV):
     return X, H, o
 
 
-def full(cand, stack, left):
+def full(cand, stack, left, cl=1):
     # Singles to a fixpoint. stack holds cells that just became solved.
     # Returns the number of unsolved cells left, -1 on contradiction.
     while True:
@@ -100,6 +100,8 @@ def full(cand, stack, left):
         e = ((C & ((C | HB) - L1)) + M7) & HB
         X &= C & (e - (e >> 15))
         if not X:
+            if not cl:
+                return left
             # Singles stall. Claiming: a digit confined to one box inside a row or
             # column is struck from the rest of that box. H and o are the row and
             # column triples (three cells in a line); u holds the digits of a triple
@@ -135,16 +137,17 @@ def full(cand, stack, left):
             stack.append(c)
 
 
-def search(cand, left):
+def search(cand, left, k=4, order=ORDER):
     if not left:
         return cand
     best = 10
     bc = -1
     bs = -1
-    for c in ORDER:
+    for c in order:
         n = POP[cand[c]]
         if n == 2:
-            # score a bivalue cell by the peers that share a digit with it, bivalue peers counting 8
+            # score a bivalue cell by the peers that share a digit with it, bivalue peers counting 8;
+            # only the first four bivalue cells in scan order are scored (cheaper, no more search nodes)
             m = cand[c]
             sc = 0
             for p in PEERS[c]:
@@ -153,6 +156,9 @@ def search(cand, left):
             if sc > bs:
                 bs = sc
                 bc = c
+            k -= 1
+            if not k:
+                break
         elif n < best and n > 2 and bs < 0:
             best = n
             bc = c
@@ -244,7 +250,9 @@ def main():
         while i >= 0:
             stack.append(i)
             i = s81.find(128, i + 1)
-        r = search(cand, full(cand, stack, eb[162 * q + 1:162 * q + 162:2].count(128)))
+        # The reference-style first guess: the first cell with the fewest candidates once
+        # singles stall, highest digit first (the practice grids' search grids favour it).
+        r = search(cand, full(cand, stack, eb[162 * q + 1:162 * q + 162:2].count(128), 0), 1, range(81))
         out.append(b"".join(map(T2G, r))[::2].translate(OT))
     out.append(b"")
     f = open("/output/" + name[:-3] + ".out", "wb")
