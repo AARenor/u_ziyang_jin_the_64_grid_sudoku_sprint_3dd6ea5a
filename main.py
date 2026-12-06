@@ -1,7 +1,5 @@
 import os
 fr = int.from_bytes
-tr = bytes.maketrans
-D = b'0123456789'
 # A grid is 81 groups of 16 bits: group c holds the 9-bit candidate mask of cell c.
 L1 = ((1 << 1296) - 1) // 65535
 KR = ((1 << 144) - 1) // 65535
@@ -18,11 +16,10 @@ MV0 = KR * 511
 MO = K2 * K4 * 511
 MT = MO * K1
 MTV = MV0 * K4
-T2 = [v.to_bytes(2, 'little') for v in range(512)]
-T2G = T2.__getitem__
+T2G = [v.to_bytes(2, 'little') for v in range(512)].__getitem__
 # Byte tables: grid text -> a given digit's bit in the low and high byte of a group.
-TGL = tr(D, b'\0\1\2\4\x08\x10\x20\x40\x80\0')
-TGH = tr(D, b'\0' * 9 + b'\1')
+TGL = bytes.maketrans(b'0123456789', b'\0\1\2\4\x08\x10\x20\x40\x80\0')
+TGH = bytes.maketrans(b'0123456789', b'\0' * 9 + b'\1')
 OUT = {1 << k: 49 + k for k in range(9)}
 
 # Cells are 0..80 row-major; a cell's candidates are a 9-bit mask (bit d = digit d+1).
@@ -38,113 +35,95 @@ for _d in range(9):
 ORDER = range(80, -1, -1)
 
 
-def naked(cand, stack):
-    # Naked singles: every cell in stack is solved, strike its digit from its peers.
-    # Cells that become solved are appended (the loop sees them).
-    # Returns the number of cells processed, -1 on contradiction.
-    for c in stack:
-        b = cand[c]
-        for p in PEERS[c]:
-            if cand[p] & b:
-                v = cand[p] ^ b
-                if not v:
-                    return -1
-                cand[p] = v
-                if not v & (v - 1):
-                    stack.append(p)
-    return len(stack)
-
-
-def hidden(cand, stack):
-    # Hidden singles for all 27 units at once on one big integer. For every
-    # row, column and box, o holds the digits seen in at least one cell and t
-    # the digits seen in at least two; o without t is a digit with one place.
-    C = fr(b''.join(map(T2G, cand)), 'little')
-    s1 = C >> 16
-    ab = C | s1
-    s2 = C >> 32
-    o = ab | s2
-    t = (C & s1) | (s2 & ab)
-    o1 = o >> 48
-    o2 = o >> 96
-    oab = o | o1
-    O = oab | o2
-    T = t | (t >> 48) | (t >> 96) | (o & o1) | (o2 & oab)
-    X = ((O ^ (O & T)) & MH0) * KR
-    o1 = o >> 144
-    o2 = o >> 288
-    oab = o | o1
-    O = oab | o2
-    T = t | (t >> 144) | (t >> 288) | (o & o1) | (o2 & oab)
-    X |= ((O ^ (O & T)) & MO) * KB
-    H = o
-    s1 = C >> 144
-    ab = C | s1
-    s2 = C >> 288
-    o = ab | s2
-    t = (C & s1) | (s2 & ab)
-    o1 = o >> 432
-    o2 = o >> 864
-    oab = o | o1
-    O = oab | o2
-    T = t | (t >> 432) | (t >> 864) | (o & o1) | (o2 & oab)
-    X |= ((O ^ (O & T)) & MV0) * KC
-    e = (((C & ((C | HB) - L1)) + M7) & HB)
-    X &= C & (e - (e >> 15))
-    if not X:
-        return locked(cand, stack, C, H, o)
-    while X:
-        low = X & -X
-        X ^= low
-        k = low.bit_length() - 1
-        c = k >> 4
-        v = cand[c]
-        if not v & (v - 1):
-            return 1
-        cand[c] = 1 << (k & 15)
-        stack.append(c)
-    return 0
-
-
-def locked(cand, stack, C, H, V):
-    # Claiming (a digit confined to one box inside a row or column) strikes it from the
-    # rest of that box. H and V are the row and column triples (three cells in a line).
-    u = H & MT & ~((((H & (H >> 48)) | ((H >> 96) & (H | (H >> 48)))) & MH0) * K2)
-    K = ((((u | (u >> 144) | (u >> 288)) & MO) * K1) & ~u) * K3
-    u = V & MTV & ~((((V & (V >> 432)) | ((V >> 864) & (V | (V >> 432)))) & MV0) * K4)
-    K |= ((((u | (u >> 16) | (u >> 32)) & MO) * K3) & ~u) * K1
-    K &= C
-    if not K:
-        return 0
-    while K:
-        low = K & -K
-        K ^= low
-        k = low.bit_length() - 1
-        c = k >> 4
-        v = cand[c] ^ (1 << (k & 15))
-        if not v:
-            return 1
-        cand[c] = v
-        if not v & (v - 1):
-            stack.append(c)
-    return 2
-
-
 def full(cand, stack, left):
-    # Singles to a fixpoint. Returns the number of unsolved cells left, -1 on contradiction.
+    # Singles to a fixpoint. stack holds cells that just became solved.
+    # Returns the number of unsolved cells left, -1 on contradiction.
     while True:
-        n = naked(cand, stack)
-        if n < 0:
-            return -1
-        left -= n
+        # Naked singles: strike each solved cell's digit from its peers; cells that
+        # become solved are appended to stack (the loop sees them).
+        for c in stack:
+            b = cand[c]
+            for p in PEERS[c]:
+                if cand[p] & b:
+                    v = cand[p] ^ b
+                    if not v:
+                        return -1
+                    cand[p] = v
+                    if not v & (v - 1):
+                        stack.append(p)
+        left -= len(stack)
         if not left:
             return 0
         stack = []
-        r = hidden(cand, stack)
-        if r == 1:
-            return -1
-        if not stack and not r:
-            return left
+        # Hidden singles for all 27 units at once on one big integer. For every
+        # row, column and box, o holds the digits seen in at least one cell and t
+        # the digits seen in at least two; o without t is a digit with one place.
+        C = fr(b''.join(map(T2G, cand)), 'little')
+        s1 = C >> 16
+        ab = C | s1
+        s2 = C >> 32
+        o = ab | s2
+        t = (C & s1) | (s2 & ab)
+        o1 = o >> 48
+        o2 = o >> 96
+        oab = o | o1
+        O = oab | o2
+        T = t | (t >> 48) | (t >> 96) | (o & o1) | (o2 & oab)
+        X = ((O ^ (O & T)) & MH0) * KR
+        H = o
+        o1 = o >> 144
+        o2 = o >> 288
+        oab = o | o1
+        O = oab | o2
+        T = t | (t >> 144) | (t >> 288) | (o & o1) | (o2 & oab)
+        X |= ((O ^ (O & T)) & MO) * KB
+        s1 = C >> 144
+        ab = C | s1
+        s2 = C >> 288
+        o = ab | s2
+        t = (C & s1) | (s2 & ab)
+        o1 = o >> 432
+        o2 = o >> 864
+        oab = o | o1
+        O = oab | o2
+        T = t | (t >> 432) | (t >> 864) | (o & o1) | (o2 & oab)
+        X |= ((O ^ (O & T)) & MV0) * KC
+        e = (((C & ((C | HB) - L1)) + M7) & HB)
+        X &= C & (e - (e >> 15))
+        if not X:
+            # Singles stall. Claiming: a digit confined to one box inside a row or
+            # column is struck from the rest of that box. H and o are the row and
+            # column triples (three cells in a line); u holds the digits of a triple
+            # that appear nowhere else in its line.
+            u = H & MT & ~((((H & (H >> 48)) | ((H >> 96) & (H | (H >> 48)))) & MH0) * K2)
+            X = ((((u | (u >> 144) | (u >> 288)) & MO) * K1) & ~u) * K3
+            u = o & MTV & ~((((o & (o >> 432)) | ((o >> 864) & (o | (o >> 432)))) & MV0) * K4)
+            X |= ((((u | (u >> 16) | (u >> 32)) & MO) * K3) & ~u) * K1
+            X &= C
+            if not X:
+                return left
+            while X:
+                low = X & -X
+                X ^= low
+                k = low.bit_length() - 1
+                c = k >> 4
+                v = cand[c] ^ (1 << (k & 15))
+                if not v:
+                    return -1
+                cand[c] = v
+                if not v & (v - 1):
+                    stack.append(c)
+            continue
+        while X:
+            low = X & -X
+            X ^= low
+            k = low.bit_length() - 1
+            c = k >> 4
+            v = cand[c]
+            if not v & (v - 1):
+                return -1
+            cand[c] = 1 << (k & 15)
+            stack.append(c)
 
 
 def search(cand, left):
