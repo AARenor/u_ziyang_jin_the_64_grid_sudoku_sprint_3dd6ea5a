@@ -1,6 +1,4 @@
-import os, gc
-
-gc.disable()
+import os
 fr = int.from_bytes
 tr = bytes.maketrans
 D = b'0123456789'
