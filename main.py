@@ -8,12 +8,18 @@ D = b'0123456789'
 L1 = ((1 << 1296) - 1) // 65535
 KR = ((1 << 144) - 1) // 65535
 KC = ((1 << 1296) - 1) // ((1 << 144) - 1)
-KB = (1 + (1 << 16) + (1 << 32)) * (1 + (1 << 144) + (1 << 288))
+K1 = 1 + (1 << 144) + (1 << 288)
+K2 = 1 + (1 << 48) + (1 << 96)
+K3 = 1 + (1 << 16) + (1 << 32)
+K4 = 1 + (1 << 432) + (1 << 864)
+KB = K3 * K1
 HB = L1 << 15
 M7 = L1 * 32767
 MH0 = KC * 511
 MV0 = KR * 511
-MO = (1 + (1 << 48) + (1 << 96)) * (1 + (1 << 432) + (1 << 864)) * 511
+MO = K2 * K4 * 511
+MT = MO * K1
+MTV = MV0 * K4
 T2 = [v.to_bytes(2, 'little') for v in range(512)]
 T2G = T2.__getitem__
 # Byte tables: grid text -> a given digit's bit in the low and high byte of a group.
@@ -73,6 +79,7 @@ def hidden(cand, stack):
     O = oab | o2
     T = t | (t >> 144) | (t >> 288) | (o & o1) | (o2 & oab)
     X |= ((O ^ (O & T)) & MO) * KB
+    H = o
     s1 = C >> 144
     ab = C | s1
     s2 = C >> 288
@@ -86,6 +93,8 @@ def hidden(cand, stack):
     X |= ((O ^ (O & T)) & MV0) * KC
     e = (((C & ((C | HB) - L1)) + M7) & HB)
     X &= C & (e - (e >> 15))
+    if not X:
+        return locked(cand, stack, C, H, o)
     while X:
         low = X & -X
         X ^= low
@@ -99,6 +108,30 @@ def hidden(cand, stack):
     return 0
 
 
+def locked(cand, stack, C, H, V):
+    # Claiming (a digit confined to one box inside a row or column) strikes it from the
+    # rest of that box. H and V are the row and column triples (three cells in a line).
+    u = H & MT & ~((((H & (H >> 48)) | ((H >> 96) & (H | (H >> 48)))) & MH0) * K2)
+    K = ((((u | (u >> 144) | (u >> 288)) & MO) * K1) & ~u) * K3
+    u = V & MTV & ~((((V & (V >> 432)) | ((V >> 864) & (V | (V >> 432)))) & MV0) * K4)
+    K |= ((((u | (u >> 16) | (u >> 32)) & MO) * K3) & ~u) * K1
+    K &= C
+    if not K:
+        return 0
+    while K:
+        low = K & -K
+        K ^= low
+        k = low.bit_length() - 1
+        c = k >> 4
+        v = cand[c] ^ (1 << (k & 15))
+        if not v:
+            return 1
+        cand[c] = v
+        if not v & (v - 1):
+            stack.append(c)
+    return 2
+
+
 def full(cand, stack, left):
     # Singles to a fixpoint. Returns the number of unsolved cells left, -1 on contradiction.
     while True:
@@ -109,9 +142,10 @@ def full(cand, stack, left):
         if not left:
             return 0
         stack = []
-        if hidden(cand, stack):
+        r = hidden(cand, stack)
+        if r == 1:
             return -1
-        if not stack:
+        if not stack and not r:
             return left
 
 
@@ -148,28 +182,32 @@ def main():
     grids = data[1:1 + n]
     W = b"".join(grids)
     nb = 162 * n
+
+    def rep(x):
+        # A one-grid constant repeated for all n grids (a copy, not a big multiplication).
+        return fr(x.to_bytes(162, 'little') * n, 'little')
+
     # Start state of all grids at once, on one integer. G holds the given digits,
-    # GE the givens and, in empty cells, every digit. A unit holds each given
-    # digit once, so sums stand in for ORs: sum a row, a column, a box, spread
-    # the unit sums back over their cells and strike them from GE.
+    # E marks the empty cells. A unit holds each given digit once, so sums stand
+    # in for ORs: sum a row, a column, a box, spread the unit sums back over
+    # their cells and strike them from the candidates.
     ba = bytearray(nb)
     ba[::2] = W.translate(TGL)
     ba[1::2] = W.translate(TGH)
     G = fr(ba, 'little')
-    Rn = ((1 << (1296 * n)) - 1) // ((1 << 1296) - 1)
-    L1n = L1 * Rn
+    L1n = rep(L1)
     HBn = L1n << 15
     e = (G + L1n * 32767) & HBn
     E = (HBn ^ e) >> 15
-    R = (((G * KR) & ((KC * 511 << 128) * Rn)) >> 128) * KR
+    R = (((G * KR) & rep(KC * 511 << 128)) >> 128) * KR
     X = G + (G << 144) + (G << 288)
     X += (X << 432) + (X << 864)
-    X = (X & (KR * 511 << 1152) * Rn) >> 1152
+    X = (X & rep(KR * 511 << 1152)) >> 1152
     X += (X << 144) + (X << 288)
     X += (X << 432) + (X << 864)
     P = G + (G << 16) + (G << 32)
     P = P + (P << 144) + (P << 288)
-    C = (G | E * 511) & ~((R | X | (((P & ((MO << 320) * Rn)) >> 320) * KB)) ^ G)
+    C = (G | E * 511) & ~((R | X | (((P & rep(MO << 320)) >> 320) * KB)) ^ G)
     e = ((C & ((C | HBn) - L1n)) + L1n * 32767) & HBn
     cb = C.to_bytes(nb, 'little')
     sb = (E & ~(e >> 15)).to_bytes(nb, 'little')
