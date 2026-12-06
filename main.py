@@ -57,7 +57,7 @@ def hs(C, MH, MN, MV):
     # every row, box and column (repeated per grid). Returns the digits as bits of
     # their cells, plus the row triples and the column triples for claiming.
     X = 0
-    for a, b, M, s in zip((16, 16, 144), (48, 144, 432), (MH, MN, MV), (48, 144, 432)):
+    for a, G in ((16, ((48, MH), (144, MN))), (144, ((432, MV),))):
         s1 = C >> a
         ab = C | s1
         s2 = C >> 2 * a
@@ -65,12 +65,13 @@ def hs(C, MH, MN, MV):
         t = (C & s1) | (s2 & ab)
         if a == 16:
             H = o
-        o1 = o >> b
-        o2 = o >> 2 * b
-        oab = o | o1
-        O = oab | o2
-        T = t | (t >> b) | (t >> 2 * b) | (o & o1) | (o2 & oab)
-        X |= spr((O ^ (O & T)) & M, a, s)
+        for b, M in G:
+            o1 = o >> b
+            o2 = o >> 2 * b
+            oab = o | o1
+            O = oab | o2
+            T = t | (t >> b) | (t >> 2 * b) | (o & o1) | (o2 & oab)
+            X |= spr((O ^ (O & T)) & M, a, b)
     return X, H, o
 
 
@@ -205,7 +206,7 @@ def main():
     MH = rep(MH0)
     MV = rep(MV0)
     MN = rep(MO)
-    for w in "hnhnhnhnhnhnhnh":
+    for w in "hnhnhnhnhnhnhnhnhnhnhn":
         if w == "n":
             # Naked singles for every solved cell of every grid at once. e flags (bit 15
             # of a group) the cells with several candidates.
@@ -213,13 +214,13 @@ def main():
             m = HBn ^ e
             S = C & (m - (m >> 15))
             D = 0
-            for a, b, M, s in zip((16, 16, 144), (48, 144, 432), (MH, MN, MV), (48, 144, 432)):
-                D |= spr(tr(tr(S, a), b) & M, a, s)
+            for a, G in ((16, ((48, MH), (144, MN))), (144, ((432, MV),))):
+                o = tr(S, a)
+                for b, M in G:
+                    D |= spr(tr(o, b) & M, a, b)
             C ^= C & (D ^ S)
             continue
-        X = hs(C, MH, MN, MV)[0]
-        e2 = ((C & ((C | HBn) - L1n)) + L7) & HBn
-        X &= C & (e2 - (e2 >> 15))
+        X = hs(C, MH, MN, MV)[0] & C
         m = (X + L7) & HBn
         C = (C & ~(m - (m >> 15))) | X
     # The last wave's e flags the cells that were unsolved when it began; those solved
