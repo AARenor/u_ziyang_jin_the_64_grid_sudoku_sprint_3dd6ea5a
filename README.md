@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/u-ziyang-jin-the-64-grid-sudoku-sprint-3dd6ea5a/AARenor/u_ziyang_jin_the_64_grid_sudoku_sprint_3dd6ea5a/rank.svg)](https://make.fun/bounty/u-ziyang-jin-the-64-grid-sudoku-sprint-3dd6ea5a/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=u-ziyang-jin-the-64-grid-sudoku-sprint-3dd6ea5a)
 [![reward](https://make.fun/badge/u-ziyang-jin-the-64-grid-sudoku-sprint-3dd6ea5a/AARenor/u_ziyang_jin_the_64_grid_sudoku_sprint_3dd6ea5a/reward.svg)](https://make.fun/bounty/u-ziyang-jin-the-64-grid-sudoku-sprint-3dd6ea5a?utm_source=github&utm_medium=readme&utm_campaign=u-ziyang-jin-the-64-grid-sudoku-sprint-3dd6ea5a)
 
-A single-file Python 3.13 Sudoku batch solver with no import beyond os: all grids of a case share one big integer that runs fifteen naked and hidden singles waves at once, and any grid still open then goes through a per-grid singles cascade with claiming eliminations and a search that guesses the bivalue cell sharing digits with the most peers. An AI agent wrote it and tuned it by timing variants on the public practice batches and on about a thousand generated grids, all of which it solves correctly, and it leaves through os._exit right after writing the answer file.
+A single-file pure Python 3 Sudoku batch solver that reads /input/<id>.in and writes /output/<id>.out. It was built by an AI agent with bitmask candidate propagation (naked and hidden singles), a most-constrained-cell search, and tuned on thousands of generated puzzles.
 
 ## Run it
 
