@@ -27,12 +27,51 @@ RS = [set(range(r * 9, r * 9 + 9)) for r in range(9)]
 CS = [set(range(k, 81, 9)) for k in range(9)]
 BS = [{b // 3 * 27 + b % 3 * 3 + i * 9 + j for i in range(3) for j in range(3)} for b in range(9)]
 PEERS = [tuple((RS[c // 9] | CS[c % 9] | BS[c // 27 * 3 + c % 9 // 3]) - {c}) for c in range(81)]
+SCHED = "hnhnhnh"
 POP = [0]
 for _d in range(9):
     POP += [x + 1 for x in POP]
 # Scan cells from the end and try big digits first: this order needs far fewer
 # search nodes than the forward one on the practice grids.
 ORDER = range(80, -1, -1)
+
+
+def hs(C, MH, MN, MV):
+    # Hidden singles for all 27 units at once on one big integer. For every row,
+    # column and box, o holds the digits seen in at least one cell and t the digits
+    # seen in at least two; o without t is a digit with one place. MH, MN and MV are
+    # the masks of the first cell of every row, box and column (repeated per grid).
+    # Returns those digits (as bits of their cells) and the row and column triples.
+    s1 = C >> 16
+    ab = C | s1
+    s2 = C >> 32
+    o = ab | s2
+    t = (C & s1) | (s2 & ab)
+    o1 = o >> 48
+    o2 = o >> 96
+    oab = o | o1
+    O = oab | o2
+    T = t | (t >> 48) | (t >> 96) | (o & o1) | (o2 & oab)
+    X = ((O ^ (O & T)) & MH) * KR
+    H = o
+    o1 = o >> 144
+    o2 = o >> 288
+    oab = o | o1
+    O = oab | o2
+    T = t | (t >> 144) | (t >> 288) | (o & o1) | (o2 & oab)
+    X |= ((O ^ (O & T)) & MN) * KB
+    s1 = C >> 144
+    ab = C | s1
+    s2 = C >> 288
+    o = ab | s2
+    t = (C & s1) | (s2 & ab)
+    o1 = o >> 432
+    o2 = o >> 864
+    oab = o | o1
+    O = oab | o2
+    T = t | (t >> 432) | (t >> 864) | (o & o1) | (o2 & oab)
+    X |= ((O ^ (O & T)) & MV) * KC
+    return X, H, o
 
 
 def full(cand, stack, left):
@@ -55,39 +94,9 @@ def full(cand, stack, left):
         if not left:
             return 0
         stack = []
-        # Hidden singles for all 27 units at once on one big integer. For every
-        # row, column and box, o holds the digits seen in at least one cell and t
-        # the digits seen in at least two; o without t is a digit with one place.
+        # Hidden singles for all 27 units at once on one big integer (see hs).
         C = fr(b''.join(map(T2G, cand)), 'little')
-        s1 = C >> 16
-        ab = C | s1
-        s2 = C >> 32
-        o = ab | s2
-        t = (C & s1) | (s2 & ab)
-        o1 = o >> 48
-        o2 = o >> 96
-        oab = o | o1
-        O = oab | o2
-        T = t | (t >> 48) | (t >> 96) | (o & o1) | (o2 & oab)
-        X = ((O ^ (O & T)) & MH0) * KR
-        H = o
-        o1 = o >> 144
-        o2 = o >> 288
-        oab = o | o1
-        O = oab | o2
-        T = t | (t >> 144) | (t >> 288) | (o & o1) | (o2 & oab)
-        X |= ((O ^ (O & T)) & MO) * KB
-        s1 = C >> 144
-        ab = C | s1
-        s2 = C >> 288
-        o = ab | s2
-        t = (C & s1) | (s2 & ab)
-        o1 = o >> 432
-        o2 = o >> 864
-        oab = o | o1
-        O = oab | o2
-        T = t | (t >> 432) | (t >> 864) | (o & o1) | (o2 & oab)
-        X |= ((O ^ (O & T)) & MV0) * KC
+        X, H, o = hs(C, MH0, MO, MV0)
         e = (((C & ((C | HB) - L1)) + M7) & HB)
         X &= C & (e - (e >> 15))
         if not X:
@@ -185,20 +194,45 @@ def main():
     P = G + (G << 16) + (G << 32)
     P = P + (P << 144) + (P << 288)
     C = (G | E * 511) & ~((R | X | (((P & rep(MO << 320)) >> 320) * KB)) ^ G)
-    e = ((C & ((C | HBn) - L1n)) + L1n * 32767) & HBn
+    L7 = L1n * 32767
+    MH = rep(MH0)
+    MV = rep(MV0)
+    MN = rep(MO)
+    for w in SCHED:
+        if w == 'n':
+            # Naked singles for every solved cell of every grid at once. e flags (bit 15
+            # of a group) the cells with several candidates.
+            e = ((C & ((C | HBn) - L1n)) + L7) & HBn
+            m = HBn ^ e
+            S = C & (m - (m >> 15))
+            o = S | (S >> 16) | (S >> 32)
+            D = ((o | (o >> 48) | (o >> 96)) & MH) * KR | ((o | (o >> 144) | (o >> 288)) & MN) * KB
+            o = S | (S >> 144) | (S >> 288)
+            D |= ((o | (o >> 432) | (o >> 864)) & MV) * KC
+            C ^= C & (D ^ S)
+            continue
+        X = hs(C, MH, MN, MV)[0]
+        e2 = ((C & ((C | HBn) - L1n)) + L7) & HBn
+        X &= C & (e2 - (e2 >> 15))
+        m = (X + L7) & HBn
+        C = (C & ~(m - (m >> 15))) | X
+    # The last wave's e flags the cells that were unsolved when it began; those solved
+    # since have not struck their digit from their peers yet and go on the stack.
+    e2 = ((C & ((C | HBn) - L1n)) + L7) & HBn
     cb = C.to_bytes(nb, 'little')
-    sb = (E & ~(e >> 15)).to_bytes(nb, 'little')
+    eb = e.to_bytes(nb, 'little')
+    sb = (e & ~e2).to_bytes(nb, 'little')
     mv = memoryview(cb)
     out = []
     for q in range(n):
         cand = list(mv[162 * q:162 * q + 162].cast('H'))
-        s81 = sb[162 * q:162 * q + 162:2]
+        s81 = sb[162 * q + 1:162 * q + 162:2]
         stack = []
-        i = s81.find(1)
+        i = s81.find(128)
         while i >= 0:
             stack.append(i)
-            i = s81.find(1, i + 1)
-        out.append(bytes(map(OUT.__getitem__, search(cand, full(cand, stack, grids[q].count(48))))))
+            i = s81.find(128, i + 1)
+        out.append(bytes(map(OUT.__getitem__, search(cand, full(cand, stack, eb[162 * q + 1:162 * q + 162:2].count(128))))))
     out.append(b"")
     open("/output/" + name[:-3] + ".out", "wb").write(b"\n".join(out))
 
